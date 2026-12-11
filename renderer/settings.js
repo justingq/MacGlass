@@ -1443,13 +1443,17 @@ async function renderShortcutEditor() {
     for (const def of defs) {
       const accel = resolved[def.id] || '';
       const isCustom = Object.prototype.hasOwnProperty.call(custom, def.id);
+      const isCleared = isCustom && !accel;
       const row = document.createElement('div');
       row.className = `sc-edit${isCustom ? ' custom' : ''}${wasRecording === def.id ? ' recording' : ''}`;
       row.dataset.id = def.id;
       row.dataset.search = `${def.search || ''} ${def.label}`.trim();
       const main = document.createElement('div');
       main.className = 'sc-main';
-      main.innerHTML = `<div class="st-row-label">${def.label}</div>${isCustom ? '<div class="st-row-desc">已自定义</div>' : ''}`;
+      let desc = '';
+      if (isCleared) desc = '<div class="st-row-desc">已清除（不会触发）</div>';
+      else if (isCustom) desc = '<div class="st-row-desc">已自定义</div>';
+      main.innerHTML = `<div class="st-row-label">${def.label}</div>${desc}`;
       const wrap = document.createElement('div');
       wrap.className = 'sc-keys-wrap';
       const rec = document.createElement('span');
@@ -1460,11 +1464,32 @@ async function renderShortcutEditor() {
       slot.className = 'sc-keys-slot';
       slot.innerHTML = scKeysHtml(accel);
       slot.style.display = wasRecording === def.id ? 'none' : '';
+      const actions = document.createElement('div');
+      actions.className = 'sc-actions';
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'sc-act danger';
+      clearBtn.textContent = '清除';
+      clearBtn.title = '清除后该项不再响应快捷键';
+      clearBtn.disabled = !accel;
+      clearBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        stopShortcutRecording();
+        const res = await window.macShell.setShortcut(def.id, '');
+        scCatalog = null;
+        if (!res || !res.ok) { showShortcutStatus('清除失败', true); return; }
+        state = await window.macShell.getState();
+        renderShortcutEditor();
+        showShortcutStatus(`已清除「${def.label}」`);
+      });
+
       const reset = document.createElement('button');
       reset.type = 'button';
-      reset.className = 'sc-reset';
+      reset.className = 'sc-act';
       reset.textContent = '默认';
       reset.title = '恢复此项默认快捷键';
+      reset.disabled = !isCustom;
       reset.addEventListener('click', async (e) => {
         e.stopPropagation();
         stopShortcutRecording();
@@ -1479,7 +1504,9 @@ async function renderShortcutEditor() {
         renderShortcutEditor();
         showShortcutStatus(`已恢复「${def.label}」默认快捷键`);
       });
-      wrap.append(rec, slot, reset);
+
+      actions.append(clearBtn, reset);
+      wrap.append(rec, slot, actions);
       row.append(main, wrap);
       row.addEventListener('click', () => {
         if (scRecordingId === def.id) { stopShortcutRecording(); return; }
@@ -1488,7 +1515,7 @@ async function renderShortcutEditor() {
         row.classList.add('recording');
         rec.style.display = '';
         slot.style.display = 'none';
-        showShortcutStatus(`正在为「${def.label}」录制快捷键…`);
+        showShortcutStatus(`正在为「${def.label}」录制快捷键…（Backspace 清除）`);
       });
       host.appendChild(row);
     }

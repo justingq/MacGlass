@@ -527,13 +527,16 @@
       font-size: 12px; font-weight: 600; color: #0a84ff; white-space: nowrap;
     }
     .sc-edit .sc-empty { font-size: 12px; color: var(--label-3); font-weight: 500; }
-    .sc-edit .sc-reset {
+    .sc-edit .sc-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+    .sc-edit .sc-act {
       border: 0; background: transparent; color: var(--label-2); font: inherit; font-size: 11.5px;
-      padding: 2px 4px; cursor: pointer; border-radius: 4px; opacity: 0;
+      padding: 3px 6px; cursor: pointer; border-radius: 5px; opacity: 0;
     }
-    .sc-edit:hover .sc-reset, .sc-edit.recording .sc-reset, .sc-edit.custom .sc-reset { opacity: 1; }
-    .sc-edit .sc-reset:hover { color: var(--label); background: color-mix(in srgb, var(--label) 8%, transparent); }
-    .sc-foot-actions { display: flex; justify-content: flex-end; padding: 8px 0 0; }
+    .sc-edit:hover .sc-act, .sc-edit.recording .sc-act, .sc-edit.custom .sc-act { opacity: 1; }
+    .sc-edit .sc-act:hover { color: var(--label); background: color-mix(in srgb, var(--label) 8%, transparent); }
+    .sc-edit .sc-act:disabled { opacity: 0.35; cursor: default; pointer-events: none; }
+    .sc-edit .sc-act.danger:hover { color: #ff453a; background: color-mix(in srgb, #ff453a 12%, transparent); }
+    .sc-foot-actions { display: flex; justify-content: flex-end; padding: 8px 0 0; gap: 8px; }
     .sc-hint-list .st-row { min-height: 36px; }
 
     /* 关于本机 */
@@ -1666,7 +1669,7 @@
             <div class="sc-foot-actions">
               <button type="button" id="btn-sc-reset" class="mac-btn">全部恢复默认</button>
             </div>
-            <div class="st-footnote">点一项后按下新组合键即可修改；Esc 取消，Backspace 清除该项。与别的软件冲突时注册可能失败。</div>
+            <div class="st-footnote">点一项后按下新组合键即可修改；右侧「清除」可关掉用不到的快捷键，「默认」恢复该项原快捷键。录制时 Esc 取消，Backspace 也可清除。与别的软件冲突时注册可能失败。</div>
           </div>
           <div class="st-section">
             <div class="st-section-title">界面内操作（不可改）</div>
