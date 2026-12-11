@@ -21,6 +21,8 @@ const DEFAULT_STATE = {
     // 新装的：默认固定项里已经有最左边的「开始」，这两个迁移不用再跑（以前第二次启动又跑一遍，用户删掉 / 挪走的「开始」被加回最左边）
     startPinAdded: true,
     startPinLeft: true,
+    // 用户改过的全局快捷键 { id: 'Alt+Space' | '' }；未出现的 id 用 services/shortcuts.js 默认值
+    customShortcuts: {},
     hideWindowsTaskbar: true,
     quickLookEnabled: true,
     clickWallpaperReveal: true,
@@ -224,6 +226,13 @@ class LocalStore {
       if (Array.isArray(patch.desktopWidgets)) this.maybeAutoSnapshot('小组件布局调整前');
       else if (typeof patch.iconPack === 'string' && patch.iconPack !== this.state.settings.iconPack) this.maybeAutoSnapshot('切换图标包前');
       else if (typeof patch.glassStyle === 'string' && patch.glassStyle !== this.state.settings.glassStyle) this.maybeAutoSnapshot('切换视觉质感前');
+      // customShortcuts 按键合并，避免只改一条时把其它自定义冲掉
+      if (patch.customShortcuts && typeof patch.customShortcuts === 'object' && !Array.isArray(patch.customShortcuts)) {
+        patch = {
+          ...patch,
+          customShortcuts: { ...(this.state.settings.customShortcuts || {}), ...patch.customShortcuts },
+        };
+      }
     }
     this.state.settings = { ...this.state.settings, ...patch };
     this.save();
