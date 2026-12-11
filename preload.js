@@ -55,6 +55,10 @@ contextBridge.exposeInMainWorld('macShell', {
   // State & Settings
   getState: () => ipcRenderer.invoke('get-state'),
   updateSettings: (patch) => ipcRenderer.invoke('update-settings', patch),
+  getShortcutCatalog: () => ipcRenderer.invoke('get-shortcut-catalog'),
+  setShortcut: (id, accel) => ipcRenderer.invoke('set-shortcut', String(id || ''), accel == null ? '' : String(accel)),
+  resetShortcuts: () => ipcRenderer.invoke('reset-shortcuts'),
+  accelFromKeyEvent: (e) => ipcRenderer.invoke('accel-from-key-event', e || {}),
   pinApp: (appObj) => ipcRenderer.invoke('pin-app', appObj),
   unpinApp: (id) => ipcRenderer.invoke('unpin-app', id),
   reorderPinnedApps: (fromIdx, toIdx) => ipcRenderer.invoke('reorder-pinned-apps', fromIdx, toIdx),

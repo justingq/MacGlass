@@ -512,6 +512,29 @@
     .tm-snap-title { font-size: 12.5px; font-weight: 600; color: var(--label); }
     .tm-snap-meta { font-size: 11px; color: var(--label-2); margin-top: 2px; }
     .keys i { font-style: normal; font-size: 11px; color: var(--label-3); padding: 0 2px; }
+    .sc-edit {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      min-height: 44px; padding: 8px 14px; border-top: 1px solid var(--sep);
+      cursor: pointer; user-select: none;
+    }
+    .sc-edit:first-child { border-top: none; }
+    .sc-edit:hover { background: color-mix(in srgb, var(--label) 5%, transparent); }
+    .sc-edit.recording { background: color-mix(in srgb, #0a84ff 12%, transparent); }
+    .sc-edit .sc-main { min-width: 0; flex: 1; }
+    .sc-edit .st-row-desc { margin-top: 2px; }
+    .sc-edit .sc-keys-wrap { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .sc-edit .sc-rec {
+      font-size: 12px; font-weight: 600; color: #0a84ff; white-space: nowrap;
+    }
+    .sc-edit .sc-empty { font-size: 12px; color: var(--label-3); font-weight: 500; }
+    .sc-edit .sc-reset {
+      border: 0; background: transparent; color: var(--label-2); font: inherit; font-size: 11.5px;
+      padding: 2px 4px; cursor: pointer; border-radius: 4px; opacity: 0;
+    }
+    .sc-edit:hover .sc-reset, .sc-edit.recording .sc-reset, .sc-edit.custom .sc-reset { opacity: 1; }
+    .sc-edit .sc-reset:hover { color: var(--label); background: color-mix(in srgb, var(--label) 8%, transparent); }
+    .sc-foot-actions { display: flex; justify-content: flex-end; padding: 8px 0 0; }
+    .sc-hint-list .st-row { min-height: 36px; }
 
     /* 关于本机 */
     .about-hero { display: flex; flex-direction: column; align-items: center; padding: 8px 0 4px; gap: 4px; }
@@ -1638,31 +1661,23 @@
             </div>
           </div>
           <div class="st-section">
-            <div class="st-section-title">常用操作与快捷键</div>
-            <div class="st-group">
-              <div class="sc-grid">
-                <div class="sc-cell" data-search="全局呼出 收起 聚焦搜索 Spotlight"><span class="st-row-label">全局呼出 / 聚焦搜索</span><span class="keys"><kbd>Alt</kbd><i>+</i><kbd>Space</kbd></span></div>
-                <div class="sc-cell" data-search="网格翻页 浏览 启动台"><span class="st-row-label">启动台网格翻页浏览</span><span class="keys"><kbd>←</kbd><kbd>→</kbd></span></div>
-                <div class="sc-cell" data-search="启动台 Launchpad"><span class="st-row-label">全局呼出 / 收起启动台</span><span class="keys"><kbd>F4</kbd><i>/</i><kbd>Alt</kbd><kbd>L</kbd></span></div>
-                <div class="sc-cell" data-search="Dock 3D 窗口预览 切换 滚轮 Cover Flow"><span class="st-row-label">Dock 3D 窗口预览切换</span><span class="sc-hint">鼠标滚轮</span></div>
-                <div class="sc-cell" data-search="拼音 首字母 过滤 搜索"><span class="st-row-label">直接拼音首字母过滤</span><span class="keys"><kbd>A - Z</kbd></span></div>
-                <div class="sc-cell" data-search="台前调度 Stage Manager"><span class="st-row-label">开启 / 关闭台前调度</span><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd></span></div>
-                <div class="sc-cell" data-search="启动首个 匹配应用 Enter"><span class="st-row-label">启动首个匹配应用</span><span class="keys"><kbd>Enter</kbd></span></div>
-                <div class="sc-cell" data-search="应用 分组 管理 菜单 右键"><span class="st-row-label">应用与分组管理菜单</span><span class="sc-hint">鼠标右键</span></div>
-                <div class="sc-cell" data-search="清空输入 关闭界面 Esc"><span class="st-row-label">清空输入 / 关闭界面</span><span class="keys"><kbd>Esc</kbd></span></div>
-                <div class="sc-cell" data-search="空格 预览 QuickLook"><span class="st-row-label">空格键快速查看文件</span><span class="keys"><kbd>Space</kbd></span></div>
-              </div>
+            <div class="st-section-title">自定义全局快捷键</div>
+            <div class="st-group" id="sc-custom-list"></div>
+            <div class="sc-foot-actions">
+              <button type="button" id="btn-sc-reset" class="mac-btn">全部恢复默认</button>
             </div>
+            <div class="st-footnote">点一项后按下新组合键即可修改；Esc 取消，Backspace 清除该项。与别的软件冲突时注册可能失败。</div>
           </div>
           <div class="st-section">
-            <div class="st-section-title">窗口与系统面板</div>
-            <div class="st-group">
-              <div class="st-row"><span class="st-row-label">调度中心（全部窗口概览）</span><span class="keys"><kbd>F3</kbd><i>或</i><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>↑</kbd></span></div>
-              <div class="st-row" data-search="Q 退出 H 隐藏 Alt Tab 切换"><span class="st-row-label">应用切换器</span><span class="keys"><kbd>Alt</kbd><kbd>Tab</kbd></span></div>
-              <div class="st-row"><span class="st-row-label">左半屏 / 右半屏 / 居中</span><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>←</kbd><i>/</i><kbd>→</kbd><i>/</i><kbd>↵</kbd></span></div>
-              <div class="st-row"><span class="st-row-label">展开 / 收起灵动岛</span><span class="keys"><kbd>Alt</kbd><kbd>I</kbd></span></div>
-              <div class="st-row"><span class="st-row-label">控制中心 / 通知中心</span><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd><i>/</i><kbd>N</kbd></span></div>
-              <div class="st-row"><span class="st-row-label">强制退出应用程序</span><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Esc</kbd></span></div>
+            <div class="st-section-title">界面内操作（不可改）</div>
+            <div class="st-group sc-hint-list">
+              <div class="st-row" data-search="网格翻页 浏览 启动台"><span class="st-row-label">启动台网格翻页</span><span class="keys"><kbd>←</kbd><kbd>→</kbd></span></div>
+              <div class="st-row" data-search="拼音 首字母 过滤 搜索"><span class="st-row-label">启动台 / 聚焦拼音过滤</span><span class="keys"><kbd>A - Z</kbd></span></div>
+              <div class="st-row" data-search="启动首个 匹配应用 Enter"><span class="st-row-label">启动首个匹配应用</span><span class="keys"><kbd>Enter</kbd></span></div>
+              <div class="st-row" data-search="清空输入 关闭界面 Esc"><span class="st-row-label">清空输入 / 关闭界面</span><span class="keys"><kbd>Esc</kbd></span></div>
+              <div class="st-row" data-search="空格 预览 QuickLook"><span class="st-row-label">空格键快速查看文件</span><span class="keys"><kbd>Space</kbd></span></div>
+              <div class="st-row" data-search="Dock 3D 窗口预览 切换 滚轮 Cover Flow"><span class="st-row-label">Dock 3D 窗口预览切换</span><span class="sc-hint">鼠标滚轮</span></div>
+              <div class="st-row" data-search="应用 分组 管理 菜单 右键"><span class="st-row-label">应用与分组管理菜单</span><span class="sc-hint">鼠标右键</span></div>
             </div>
           </div>
         </div>

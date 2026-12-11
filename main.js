@@ -28,6 +28,7 @@ const updater = require('./services/updater-service');
 const { createGenieController } = require('./services/genie-controller');
 const { createPerfService } = require('./services/perf-service');
 const { IconPackService } = require('./services/icon-pack-service');
+const shortcutSvc = require('./services/shortcuts');
 
 // 数据目录固定为 %APPDATA%\mac-glass-shell：源码运行和安装版共用同一份待办、设置
 app.setPath('userData', path.join(app.getPath('appData'), 'mac-glass-shell'));
@@ -4323,13 +4324,23 @@ function createTray() {
   updateTrayMenu();
 }
 
+function shortcutLabel(id) {
+  try {
+    const map = shortcutSvc.mergeShortcuts(store && store.getState().settings.customShortcuts);
+    const parts = shortcutSvc.accelParts(map[id] || '');
+    return parts.length ? parts.join('+') : '';
+  } catch { return ''; }
+}
+
 function updateTrayMenu() {
   if (!tray) return;
   const hidden = win32.isTaskbarHidden();
   const qlOn = store.getState().settings.quickLookEnabled !== false;
+  const spotLbl = shortcutLabel('spotlight');
+  const islandLbl = shortcutLabel('island');
   const menu = Menu.buildFromTemplate([
-    { label: 'Spotlight 搜索 (Alt+Space)', click: () => toggleSpotlight() },
-    { label: '展开 / 收起灵动岛 (Alt+I)', click: () => windows.top && windows.top.webContents.send('toggle-island') },
+    { label: spotLbl ? `Spotlight 搜索 (${spotLbl})` : 'Spotlight 搜索', click: () => toggleSpotlight() },
+    { label: islandLbl ? `展开 / 收起灵动岛 (${islandLbl})` : '展开 / 收起灵动岛', click: () => windows.top && windows.top.webContents.send('toggle-island') },
     { label: '控制中心', click: () => toggleControlCenter() },
     { type: 'separator' },
     {
@@ -4750,6 +4761,24 @@ function registerIpc() {
     broadcast('state-update', store.getState());
     return next;
   });
+
+  ipcMain.handle('get-shortcut-catalog', () => {
+    const custom = (store && store.getState().settings.customShortcuts) || {};
+    return {
+      ...shortcutSvc.catalog(),
+      resolved: shortcutSvc.mergeShortcuts(custom),
+      custom: { ...custom },
+    };
+  });
+
+  ipcMain.handle('set-shortcut', async (_, id, accel) => applyShortcutChange(id, accel));
+
+  ipcMain.handle('reset-shortcuts', async () => {
+    writeCustomShortcuts({});
+    return { ok: true, shortcuts: shortcutSvc.mergeShortcuts({}) };
+  });
+
+  ipcMain.handle('accel-from-key-event', (_, e) => shortcutSvc.accelFromKeyEvent(e || {}));
 
   ipcMain.handle('toggle-taskbar', async (_, hide) => {
     store.updateSettings({ hideWindowsTaskbar: Boolean(hide) });
@@ -7787,21 +7816,136 @@ function onMacKey(action) {
 }
 function syncMacKeyboard() {
   const on = !store || store.getState().settings.macKeyboard !== false;
-  if (on) {
-    win32.startMacKeys(onMacKey);
-    try { globalShortcut.unregister('Alt+L'); } catch { }
-    try { globalShortcut.unregister('Alt+I'); } catch { }
-  } else {
-    win32.stopMacKeys();
-    try {
-      if (!globalShortcut.isRegistered('Alt+L')) globalShortcut.register('Alt+L', () => toggleLaunchpad());
-      if (!globalShortcut.isRegistered('Alt+I')) {
-        globalShortcut.register('Alt+I', () => {
-          if (windows.top && !windows.top.isDestroyed()) windows.top.webContents.send('toggle-island');
-        });
-      }
-    } catch { }
+  if (on) win32.startMacKeys(onMacKey);
+  else win32.stopMacKeys();
+  // 全局快捷键统一由 syncDesktopShortcuts 注册；Mac 键位钩子遇到已被 Electron 占用的 Alt 组合会原样放行
+}
+
+// ───────────── 可自定义全局快捷键 ─────────────
+let registeredDesktopShortcuts = []; // [{ id, accel, pauseInGame }]
+let gameShortcutsPaused = false;
+
+function shortcutActionFor(id) {
+  switch (id) {
+    case 'spotlight': return () => toggleSpotlight();
+    case 'launchpad':
+    case 'launchpadAlt': return () => toggleLaunchpad();
+    case 'missionControl':
+    case 'missionControlAlt': return () => toggleMissionControl('all');
+    case 'switcher': return () => toggleSwitcher();
+    case 'tileLeft': return () => { if (lastSysInfoCache && lastSysInfoCache.foregroundHwnd) win32.tileWindow(lastSysInfoCache.foregroundHwnd, 'left'); };
+    case 'tileRight': return () => { if (lastSysInfoCache && lastSysInfoCache.foregroundHwnd) win32.tileWindow(lastSysInfoCache.foregroundHwnd, 'right'); };
+    case 'tileCenter': return () => { if (lastSysInfoCache && lastSysInfoCache.foregroundHwnd) win32.tileWindow(lastSysInfoCache.foregroundHwnd, 'center'); };
+    case 'island': return () => { if (windows.top && !windows.top.isDestroyed()) windows.top.webContents.send('toggle-island'); };
+    case 'stageManager': return () => {
+      const next = !(store.getState().settings && store.getState().settings.stageManagerEnabled);
+      store.updateSettings({ stageManagerEnabled: next });
+      syncOptionalOverlays();
+      broadcast('state-update', store.getState());
+    };
+    case 'controlCenter': return () => toggleControlCenter();
+    case 'notifCenter': return () => { if (windows.top && !windows.top.isDestroyed()) windows.top.webContents.send('toggle-notif'); };
+    case 'forceQuit': return () => toggleForceQuit();
+    case 'toggleTaskbar': return async () => {
+      const next = !(store.getState().settings && store.getState().settings.hideWindowsTaskbar);
+      store.updateSettings({ hideWindowsTaskbar: next });
+      await slideTaskbar(next ? 'out' : 'in', () => applyTaskbarAndWorkArea());
+      updateTrayMenu();
+      broadcast('state-update', store.getState());
+    };
+    default: return null;
   }
+}
+
+function syncDesktopShortcuts() {
+  for (const s of registeredDesktopShortcuts) {
+    try { globalShortcut.unregister(s.accel); } catch { }
+  }
+  registeredDesktopShortcuts = [];
+
+  const resolved = shortcutSvc.mergeShortcuts(store ? store.getState().settings.customShortcuts : {});
+  const used = new Set();
+  for (const def of shortcutSvc.SHORTCUT_DEFS) {
+    const accel = shortcutSvc.normalizeAccel(resolved[def.id] || '');
+    if (!accel || used.has(accel)) continue;
+    const fn = shortcutActionFor(def.id);
+    if (!fn) continue;
+    let ok = false;
+    try { ok = Boolean(globalShortcut.register(accel, fn)); } catch { ok = false; }
+    if (!ok) {
+      try { diag.log('shortcut-register-fail', { id: def.id, accel }); } catch { }
+      continue;
+    }
+    used.add(accel);
+    registeredDesktopShortcuts.push({
+      id: def.id,
+      accel,
+      pauseInGame: def.pauseInGame !== false,
+    });
+  }
+
+  // macOS 物理键位备用：⌥⌘⎋ 强制退出、⇧⌘Q 退出登录（不被设置页改；系统占用时注册失败无所谓）
+  try { globalShortcut.register('Super+Alt+Escape', () => toggleForceQuit()); } catch { }
+  try {
+    globalShortcut.register('Shift+Super+Q', () => {
+      if (windows.top && !windows.top.isDestroyed()) {
+        windows.top.webContents.send('open-power-dialog', 'logout');
+        windows.top.focus();
+      }
+    });
+  } catch { }
+
+  global.__syncGameGlobalShortcuts = (inGame) => {
+    const wantPause = Boolean(inGame);
+    if (wantPause === gameShortcutsPaused) return;
+    gameShortcutsPaused = wantPause;
+    if (wantPause) {
+      for (const s of registeredDesktopShortcuts) {
+        if (s.pauseInGame) { try { globalShortcut.unregister(s.accel); } catch { } }
+      }
+    } else {
+      for (const s of registeredDesktopShortcuts) {
+        if (!s.pauseInGame) continue;
+        const fn = shortcutActionFor(s.id);
+        if (!fn) continue;
+        try { globalShortcut.register(s.accel, fn); } catch { }
+      }
+    }
+  };
+
+  if (gameShortcutsPaused) {
+    for (const s of registeredDesktopShortcuts) {
+      if (s.pauseInGame) { try { globalShortcut.unregister(s.accel); } catch { } }
+    }
+  }
+}
+
+function writeCustomShortcuts(custom) {
+  store.state.settings.customShortcuts = custom && typeof custom === 'object' ? custom : {};
+  store.save();
+  syncDesktopShortcuts();
+  updateTrayMenu();
+  broadcast('state-update', store.getState());
+}
+
+async function applyShortcutChange(id, accelRaw) {
+  id = String(id || '');
+  if (!shortcutSvc.DEFAULT_SHORTCUTS[id]) return { ok: false, error: 'unknown' };
+  const custom = { ...(store.getState().settings.customShortcuts || {}) };
+  if (accelRaw === '' || accelRaw == null) {
+    custom[id] = '';
+  } else {
+    const accel = shortcutSvc.normalizeAccel(accelRaw);
+    if (!accel) return { ok: false, error: 'invalid' };
+    const resolved = shortcutSvc.mergeShortcuts(custom);
+    resolved[id] = accel;
+    const conflict = shortcutSvc.findConflict(resolved, id, accel);
+    if (conflict) return { ok: false, error: 'conflict', conflict };
+    if (shortcutSvc.isDefaultShortcut(id, accel)) delete custom[id];
+    else custom[id] = accel;
+  }
+  writeCustomShortcuts(custom);
+  return { ok: true, shortcuts: shortcutSvc.mergeShortcuts(custom) };
 }
 
 // 手动发送诊断时：连拍几张主屏最上面（菜单栏）和最下面（Dock）那一条，看抖动/错位用。只截这两条，不截中间的内容
@@ -8333,62 +8477,9 @@ app.whenReady().then(async () => {
   syncOptionalOverlays();
   genie.syncSystemAnimation();
 
-  // 1:1 macOS global shortcut suite（全屏游戏期间自动释放 F3/F4/Alt+Space 等全局热键，把按键完整还给游戏；切出/退出游戏后立即恢复）
-  const desktopShortcuts = [
-    ['Alt+Space', () => toggleSpotlight()],
-    ['Alt+L', () => toggleLaunchpad()],
-    ['F4', () => toggleLaunchpad()],
-    ['F3', () => toggleMissionControl('all')],
-    ['Alt+`', () => toggleSwitcher()],
-    ['CommandOrControl+Alt+Left', () => { if (lastSysInfoCache && lastSysInfoCache.foregroundHwnd) win32.tileWindow(lastSysInfoCache.foregroundHwnd, 'left'); }],
-    ['CommandOrControl+Alt+Right', () => { if (lastSysInfoCache && lastSysInfoCache.foregroundHwnd) win32.tileWindow(lastSysInfoCache.foregroundHwnd, 'right'); }],
-    ['CommandOrControl+Alt+Return', () => { if (lastSysInfoCache && lastSysInfoCache.foregroundHwnd) win32.tileWindow(lastSysInfoCache.foregroundHwnd, 'center'); }],
-    ['Alt+I', () => { if (windows.top && !windows.top.isDestroyed()) windows.top.webContents.send('toggle-island'); }],
-    ['CommandOrControl+Alt+Up', () => toggleMissionControl('all')],
-  ];
-  let gameShortcutsPaused = false;
-  global.__syncGameGlobalShortcuts = (inGame) => {
-    const wantPause = Boolean(inGame);
-    if (wantPause === gameShortcutsPaused) return;
-    gameShortcutsPaused = wantPause;
-    if (wantPause) {
-      for (const [acc] of desktopShortcuts) { try { globalShortcut.unregister(acc); } catch { } }
-    } else {
-      for (const [acc, fn] of desktopShortcuts) { try { globalShortcut.register(acc, fn); } catch { } }
-    }
-  };
-  for (const [acc, fn] of desktopShortcuts) { try { globalShortcut.register(acc, fn); } catch { } }
-  globalShortcut.register('CommandOrControl+Alt+Escape', () => toggleForceQuit());
-  // macOS 的 ⌥⌘⎋ 强制退出、⇧⌘Q 退出登录（Win 当 ⌘ 用）；被系统占用时注册会失败，不影响别的
-  try { globalShortcut.register('Super+Alt+Escape', () => toggleForceQuit()); } catch { }
-  try {
-    globalShortcut.register('Shift+Super+Q', () => {
-      if (windows.top && !windows.top.isDestroyed()) {
-        windows.top.webContents.send('open-power-dialog', 'logout');
-        windows.top.focus();
-      }
-    });
-  } catch { }
+  // 可自定义全局快捷键（全屏游戏期间自动释放 pauseInGame 的热键；设置页可改）
+  syncDesktopShortcuts();
   syncMacKeyboard();
-  globalShortcut.register('CommandOrControl+Alt+S', () => {
-    const next = !(store.getState().settings && store.getState().settings.stageManagerEnabled);
-    store.updateSettings({ stageManagerEnabled: next });
-    syncOptionalOverlays();
-    broadcast('state-update', store.getState());
-  });
-  globalShortcut.register('CommandOrControl+Alt+C', () => toggleControlCenter());
-  globalShortcut.register('CommandOrControl+Alt+N', () => {
-    if (windows.top && !windows.top.isDestroyed()) {
-      windows.top.webContents.send('toggle-notif');
-    }
-  });
-  globalShortcut.register('CommandOrControl+Alt+T', async () => {
-    const next = !(store.getState().settings && store.getState().settings.hideWindowsTaskbar);
-    store.updateSettings({ hideWindowsTaskbar: next });
-    await slideTaskbar(next ? 'out' : 'in', () => applyTaskbarAndWorkArea());
-    updateTrayMenu();
-    broadcast('state-update', store.getState());
-  });
 
   captureNativeTaskbarInsets();
   win32.cleanupTempCaches();

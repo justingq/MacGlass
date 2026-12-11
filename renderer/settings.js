@@ -45,6 +45,7 @@ function showPane(key) {
   if (key === 'menubar') refreshTrayVis(); else stopTrayVis();
   if (key === 'conflicts') loadConflicts();
   if (key === 'perf') refreshPerfPane();
+  if (key === 'shortcuts') renderShortcutEditor();
   syncNavActive();
   panes.forEach((p) => p.classList.toggle('active', p.id === `pane-${key}`));
   titleEl.textContent = PANE_TITLES[key];
@@ -571,6 +572,8 @@ function renderState() {
 
   const tm = s.themeMode || 'dark';
   document.querySelectorAll('.appear-opt').forEach((o) => o.classList.toggle('sel', o.getAttribute('data-mode') === tm));
+
+  if (currentPane === 'shortcuts') renderShortcutEditor();
 }
 
 // 开关：点一下先在界面上翻转（和 macOS 一样立刻有反馈），再等主进程回传的 state 校正
@@ -1067,6 +1070,7 @@ async function init() {
   window.macShell.onThemeUpdate((theme) => document.body.classList.toggle('theme-light', theme === 'light'));
   window.macShell.onStateUpdate((st) => {
     state = st;
+    scCatalog = null; // 快捷键自定义可能已变
     renderState();
     if (currentPane === 'menubar') refreshTrayVis(); // 在菜单栏 / 抽屉里改了显示隐藏，这里的开关跟着变
   });
@@ -1344,3 +1348,204 @@ document.getElementById('btn-tm-import')?.addEventListener('click', async (e) =>
   }
 });
 loadSnapshots();
+
+// ── 自定义全局快捷键 ──
+let scCatalog = null;
+let scRecordingId = null;
+let scStatusTimer = null;
+
+function scKeysHtml(accel) {
+  if (!accel) return '<span class="sc-empty">未设置</span>';
+  const parts = String(accel).split('+').filter(Boolean);
+  const label = {
+    CommandOrControl: 'Ctrl', Control: 'Ctrl', Ctrl: 'Ctrl',
+    Alt: 'Alt', Shift: 'Shift', Super: 'Win', Meta: 'Win',
+    Space: 'Space', Return: '↵', Enter: '↵', Escape: 'Esc', Esc: 'Esc',
+    Left: '←', Right: '→', Up: '↑', Down: '↓', Backspace: '⌫', Delete: 'Del',
+  };
+  const html = [];
+  parts.forEach((p, i) => {
+    if (i) html.push('<i>+</i>');
+    html.push(`<kbd>${label[p] || p}</kbd>`);
+  });
+  return `<span class="keys">${html.join('')}</span>`;
+}
+
+function scEventPayload(e) {
+  return {
+    key: e.key,
+    code: e.code,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    shiftKey: e.shiftKey,
+    metaKey: e.metaKey,
+  };
+}
+
+async function ensureShortcutCatalog() {
+  if (scCatalog) return scCatalog;
+  try { scCatalog = await window.macShell.getShortcutCatalog(); } catch { scCatalog = null; }
+  return scCatalog;
+}
+
+function stopShortcutRecording() {
+  scRecordingId = null;
+  document.querySelectorAll('.sc-edit.recording').forEach((el) => el.classList.remove('recording'));
+  document.querySelectorAll('.sc-edit .sc-rec').forEach((el) => { el.style.display = 'none'; });
+  document.querySelectorAll('.sc-edit .sc-keys-slot').forEach((el) => { el.style.display = ''; });
+}
+
+function showShortcutStatus(msg, isErr) {
+  const foot = document.querySelector('#pane-shortcuts .st-footnote');
+  if (!foot) return;
+  clearTimeout(scStatusTimer);
+  if (!foot.dataset.base) foot.dataset.base = foot.textContent;
+  foot.textContent = msg || foot.dataset.base;
+  foot.style.color = isErr ? '#ff453a' : '';
+  if (msg) {
+    scStatusTimer = setTimeout(() => {
+      foot.textContent = foot.dataset.base;
+      foot.style.color = '';
+    }, 2800);
+  }
+}
+
+async function renderShortcutEditor() {
+  const host = document.getElementById('sc-custom-list');
+  if (!host) return;
+  const cat = await ensureShortcutCatalog();
+  if (!cat || !Array.isArray(cat.defs)) {
+    host.innerHTML = '<div class="st-row"><div class="st-row-desc">快捷键列表加载失败</div></div>';
+    return;
+  }
+  const custom = (state && state.settings && state.settings.customShortcuts) || cat.custom || {};
+  // 与主进程 mergeShortcuts 一致：未改用默认；显式 '' 表示禁用
+  const resolved = { ...(cat.defaults || {}) };
+  for (const id of Object.keys(cat.defaults || {})) {
+    if (Object.prototype.hasOwnProperty.call(custom, id)) resolved[id] = custom[id];
+  }
+
+  const groups = new Map();
+  for (const def of cat.defs) {
+    const g = def.category || '其它';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(def);
+  }
+
+  const wasRecording = scRecordingId;
+  host.innerHTML = '';
+  for (const [catName, defs] of groups) {
+    const title = document.createElement('div');
+    title.className = 'st-section-title';
+    title.style.cssText = 'padding:10px 14px 2px;margin:0;';
+    title.textContent = catName;
+    host.appendChild(title);
+    for (const def of defs) {
+      const accel = resolved[def.id] || '';
+      const isCustom = Object.prototype.hasOwnProperty.call(custom, def.id);
+      const row = document.createElement('div');
+      row.className = `sc-edit${isCustom ? ' custom' : ''}${wasRecording === def.id ? ' recording' : ''}`;
+      row.dataset.id = def.id;
+      row.dataset.search = `${def.search || ''} ${def.label}`.trim();
+      const main = document.createElement('div');
+      main.className = 'sc-main';
+      main.innerHTML = `<div class="st-row-label">${def.label}</div>${isCustom ? '<div class="st-row-desc">已自定义</div>' : ''}`;
+      const wrap = document.createElement('div');
+      wrap.className = 'sc-keys-wrap';
+      const rec = document.createElement('span');
+      rec.className = 'sc-rec';
+      rec.textContent = '按下新快捷键…';
+      rec.style.display = wasRecording === def.id ? '' : 'none';
+      const slot = document.createElement('span');
+      slot.className = 'sc-keys-slot';
+      slot.innerHTML = scKeysHtml(accel);
+      slot.style.display = wasRecording === def.id ? 'none' : '';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'sc-reset';
+      reset.textContent = '默认';
+      reset.title = '恢复此项默认快捷键';
+      reset.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        stopShortcutRecording();
+        const defAccel = (cat.defaults || {})[def.id] || '';
+        const res = await window.macShell.setShortcut(def.id, defAccel);
+        if (!res || !res.ok) {
+          showShortcutStatus(res && res.error === 'conflict' ? `与「${res.conflict.label}」冲突` : '恢复失败', true);
+          return;
+        }
+        scCatalog = null;
+        state = await window.macShell.getState();
+        renderShortcutEditor();
+        showShortcutStatus(`已恢复「${def.label}」默认快捷键`);
+      });
+      wrap.append(rec, slot, reset);
+      row.append(main, wrap);
+      row.addEventListener('click', () => {
+        if (scRecordingId === def.id) { stopShortcutRecording(); return; }
+        stopShortcutRecording();
+        scRecordingId = def.id;
+        row.classList.add('recording');
+        rec.style.display = '';
+        slot.style.display = 'none';
+        showShortcutStatus(`正在为「${def.label}」录制快捷键…`);
+      });
+      host.appendChild(row);
+    }
+  }
+  if (wasRecording) {
+    const still = host.querySelector(`.sc-edit[data-id="${wasRecording}"]`);
+    if (still) scRecordingId = wasRecording;
+    else stopShortcutRecording();
+  }
+}
+
+document.addEventListener('keydown', async (e) => {
+  if (!scRecordingId || currentPane !== 'shortcuts') return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+
+  if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    stopShortcutRecording();
+    showShortcutStatus('已取消');
+    return;
+  }
+  if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    const id = scRecordingId;
+    stopShortcutRecording();
+    const res = await window.macShell.setShortcut(id, '');
+    scCatalog = null;
+    if (!res || !res.ok) { showShortcutStatus('清除失败', true); return; }
+    state = await window.macShell.getState();
+    renderShortcutEditor();
+    showShortcutStatus('已清除该项快捷键');
+    return;
+  }
+
+  const accel = await window.macShell.accelFromKeyEvent(scEventPayload(e));
+  if (!accel) return; // 还在按修饰键
+  const id = scRecordingId;
+  stopShortcutRecording();
+  const res = await window.macShell.setShortcut(id, accel);
+  scCatalog = null;
+  if (!res || !res.ok) {
+    if (res && res.error === 'conflict') showShortcutStatus(`与「${res.conflict.label}」冲突，未更改`, true);
+    else showShortcutStatus(res && res.error === 'invalid' ? '无效的快捷键' : '设置失败', true);
+    renderShortcutEditor();
+    return;
+  }
+  state = await window.macShell.getState();
+  renderShortcutEditor();
+  showShortcutStatus('快捷键已更新');
+}, true);
+
+document.getElementById('btn-sc-reset')?.addEventListener('click', async () => {
+  stopShortcutRecording();
+  const res = await window.macShell.resetShortcuts();
+  scCatalog = null;
+  if (!res || !res.ok) { showShortcutStatus('恢复失败', true); return; }
+  state = await window.macShell.getState();
+  renderShortcutEditor();
+  showShortcutStatus('已全部恢复为默认快捷键');
+});
